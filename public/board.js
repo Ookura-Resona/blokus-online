@@ -83,6 +83,7 @@ export class BoardView {
     this.state = null; // 反序列化后的状态（用于本地算合法着法）
     this.mySeat = null;
     this.legal = []; // 我的全部合法着法
+    this.legalIndex = new Map();
     this.legalWarned = false;
 
     this.sel = null; // { pieceId, orient, gx, gy }
@@ -210,9 +211,18 @@ export class BoardView {
     this.#emitTip();
   }
 
+  /** 当前影子已满足规则时才允许确认。 */
+  get canConfirm() {
+    if (!this.sel || !this.state || this.raw?.over || this.raw?.turn !== this.mySeat) return false;
+    const { pieceId, orient } = this.sel;
+    const { x, y } = this.#roundedGhost();
+    return this.#isLegalOrigin(pieceId, orient, x, y);
+  }
+
   /** 提交当前影子位置；非法时返回原因 */
   confirm() {
     if (!this.sel || !this.state) return { ok: false, reason: '还没有选棋子' };
+    if (this.raw?.over || this.raw?.turn !== this.mySeat) return { ok: false, reason: '还没轮到你' };
     const { pieceId, orient } = this.sel;
     const { x, y } = this.#roundedGhost();
     if (!this.#isLegalOrigin(pieceId, orient, x, y)) {
@@ -306,6 +316,7 @@ export class BoardView {
   /* ------------------------------ 合法着法 ------------------------------ */
 
   #recomputeLegal() {
+    this.legalIndex.clear();
     if (!this.state || this.mySeat === null || this.raw?.over) {
       this.legal = [];
       return;
@@ -319,21 +330,24 @@ export class BoardView {
     } catch {
       this.legal = [];
     }
+    // 拖动时每帧查询同一份合法着法；按棋子和朝向缓存，避免重复扫描。
+    for (const m of this.legal) {
+      const key = m.pieceId + ':' + m.orient;
+      let entries = this.legalIndex.get(key);
+      if (!entries) this.legalIndex.set(key, entries = { origins: [], cells: new Set() });
+      entries.origins.push({ x: m.x, y: m.y });
+      entries.cells.add(m.y * BOARD_SIZE + m.x);
+    }
   }
 
   /** 某个棋子某个朝向的全部合法左上角位置 */
   #originsFor(pieceId, orient) {
-    const out = [];
-    for (const m of this.legal) {
-      if (m.pieceId === pieceId && m.orient === orient) out.push({ x: m.x, y: m.y });
-    }
-    return out;
+    return this.legalIndex.get(pieceId + ':' + orient)?.origins ?? [];
   }
 
   #isLegalOrigin(pieceId, orient, x, y) {
-    return this.legal.some(
-      (m) => m.pieceId === pieceId && m.orient === orient && m.x === x && m.y === y,
-    );
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= BOARD_SIZE || y < 0 || y >= BOARD_SIZE) return false;
+    return this.legalIndex.get(pieceId + ':' + orient)?.cells.has(y * BOARD_SIZE + x) ?? false;
   }
 
   /** 我的「角接点」：与同色棋子角相邻、且不与同色棋子边相邻的空格 */
@@ -694,6 +708,7 @@ export class BoardView {
       this.sel.gx = g.startGx + dx / this.cell;
       this.sel.gy = g.startGy + (dy - lift) / this.cell;
       this.render();
+      this.#emitTip();
     };
 
     this.onPointerUp = (e) => {

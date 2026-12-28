@@ -27,7 +27,8 @@
           <span style="--c: #ef4444"></span><span style="--c: #22c55e"></span>
         </div>
         <h1>角斗士棋</h1>
-        <p class="brand-sub">Blokus · 四人混战 / 二对二 · 手机直接开打</p>
+        <p class="brand-sub">Blokus · 四色角逐，步步为营</p>
+        <div class="brand-features"><span>1–4 位真人</span><span>AI 补位</span><span>实时联机</span></div>
       </header>
 
       <div class="card">
@@ -52,7 +53,7 @@
           />
           <button id="btn-join" class="btn btn-lg">加入</button>
         </div>
-        <p id="home-hint" class="hint"></p>
+        <p id="home-hint" class="hint" role="status" aria-live="polite"></p>
       </div>
 
       <details class="card rules-card">
@@ -155,7 +156,8 @@
         </div>
         <div class="top-actions">
           <button id="btn-result" class="icon-btn" title="查看结算" hidden>结</button>
-          <button id="btn-rules" class="icon-btn" title="规则">?</button>
+          <button id="btn-reset-view" class="icon-btn" title="重置棋盘视角（0）" aria-label="重置棋盘视角">⛶</button>
+          <button id="btn-rules" class="icon-btn" title="规则" aria-label="规则">?</button>
           <button id="btn-scoreboard" class="icon-btn" title="计分板">☰</button>
         </div>
       </div>
@@ -163,7 +165,7 @@
       <div id="players-bar" class="players-bar" hidden></div>
 
       <div class="board-wrap" id="board-wrap">
-        <canvas id="board"></canvas>
+        <canvas id="board" aria-label="角斗士棋 20×20 棋盘"></canvas>
         <div id="board-tip" class="board-tip"></div>
       </div>
 
@@ -181,7 +183,7 @@
           <span>自动吸附</span>
         </label>
       </div>
-      <div id="tray" class="tray"></div>
+      <div id="tray" class="tray" aria-label="剩余棋子，左右滑动查看更多"></div>
     </section>
 
     <!-- ══════════════════ 计分板抽屉 ══════════════════ -->

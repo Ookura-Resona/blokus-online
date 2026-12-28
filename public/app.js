@@ -55,6 +55,7 @@ const el = {
   boardWrap: $('board-wrap'),
   boardCanvas: $('board'),
   boardTip: $('board-tip'),
+  btnResetView: $('btn-reset-view'),
   btnRotate: $('btn-rotate'),
   btnFlip: $('btn-flip'),
   btnConfirm: $('btn-confirm'),
@@ -125,7 +126,7 @@ if (!playerId) {
   localStorage.setItem('blokus.pid', playerId);
 }
 
-const savedName = localStorage.getItem('blokus.name') ?? '';
+let savedName = localStorage.getItem('blokus.name') ?? '';
 el.inputName.value = savedName;
 
 /** URL 里的 ?r=CODE（群里点开的邀请链接） */
@@ -197,6 +198,7 @@ function setConn(state, text) {
   el.connText.textContent = text;
   // 自己的连接状态变了，玩家条上「重连中」要立刻反映出来
   renderPlayers();
+  updateActionButtons();
 }
 
 /**
@@ -220,6 +222,7 @@ function renderPlayers() {
   el.playersBar.hidden = false;
   el.playersBar.innerHTML = '';
   const turn = app.lastState && !app.lastState.over ? app.lastState.turn : null;
+  const squares = squaresOfState(app.lastState);
 
   for (const s of room.seats) {
     const node = document.createElement('div');
@@ -260,7 +263,11 @@ function renderPlayers() {
     st.className = 'pc-state';
     st.textContent = state;
 
-    node.append(dot, name, st);
+    const count = document.createElement('span');
+    count.className = 'pc-score';
+    count.textContent = String(squares[s.seat] ?? 0);
+    count.title = '已占格数';
+    node.append(dot, name, count, st);
     el.playersBar.append(node);
   }
 }
@@ -392,7 +399,10 @@ function disconnect() {
 
 function currentName() {
   const n = el.inputName.value.trim().slice(0, 16);
-  return n || savedName || `玩家${Math.floor(Math.random() * 9000) + 1000}`;
+  // 同一个玩家在建房、握手和重连时使用相同昵称。
+  savedName = n || savedName || `玩家${Math.floor(Math.random() * 9000) + 1000}`;
+  el.inputName.value = savedName;
+  return savedName;
 }
 
 /* ══════════════════════════ 消息分发 ══════════════════════════ */
@@ -421,6 +431,8 @@ function handleMessage(msg) {
         return;
       }
       app.roomCode = msg.code;
+      // 建房后也保留房号，刷新、切换后台或重新打开页面可恢复原房间。
+      history.replaceState(null, '', location.pathname + '?r=' + encodeURIComponent(msg.code));
       app.room = msg;
       renderRoom(msg);
       if (msg.phase === 'lobby') {
@@ -669,6 +681,7 @@ const board = new BoardView(el.boardCanvas, {
   onTip: (text) => {
     el.boardTip.textContent = text;
     el.boardTip.hidden = !text;
+    updateActionButtons();
   },
   onSelectChange: (pieceId) => {
     app.selectedPiece = pieceId;
@@ -759,7 +772,6 @@ function renderTurnBanner() {
 
 function updateForState(state) {
   const mySeat = app.room?.yourSeat ?? null;
-  const squares = squaresOfState(state);
 
   // board.setState 可能因为棋子已落下而静默清空选择，这里同步回来
   app.selectedPiece = board.selection?.pieceId ?? null;
@@ -784,12 +796,13 @@ function updateActionButtons() {
   const canPlay = !!state && !state.over && mySeat !== null && state.turn === mySeat;
   el.btnRotate.disabled = !sel || !canPlay;
   el.btnFlip.disabled = !sel || !canPlay;
-  el.btnConfirm.disabled = !sel || !canPlay;
+  el.btnConfirm.disabled = !sel || !canPlay || !app.connected || !board.canConfirm;
   el.btnCancel.disabled = !sel;
 }
 
 function renderTray(state, mySeat) {
   if (mySeat === null || mySeat === undefined) {
+    el.tray.dataset.key = '';
     el.tray.innerHTML = '<div class="tray-empty">你在旁观，没有棋子。</div>';
     el.trayInfo.textContent = '旁观中';
     return;
@@ -804,7 +817,7 @@ function renderTray(state, mySeat) {
   }`;
 
   // 棋子集合没变就只更新状态，避免反复重建 canvas
-  const key = remaining.join(',');
+  const key = mySeat + ':' + remaining.join(',');
   if (el.tray.dataset.key !== key) {
     el.tray.dataset.key = key;
     el.tray.innerHTML = '';
@@ -821,14 +834,22 @@ function renderTray(state, mySeat) {
       btn.className = 'tray-item';
       btn.dataset.pieceId = id;
       btn.title = `${id}（${piece.size} 格）`;
+      btn.setAttribute('aria-label', btn.title);
       const canvas = document.createElement('canvas');
-      drawPiecePreview(canvas, piece, 0, SEAT_HEX[mySeat], 8, Math.min(2, devicePixelRatio || 1));
-      btn.append(canvas);
+      drawPiecePreview(canvas, piece, 0, SEAT_HEX[mySeat], 9, Math.min(2, devicePixelRatio || 1));
+      const size = document.createElement('span');
+      size.className = 'piece-size';
+      size.textContent = String(piece.size);
+      btn.append(canvas, size);
       btn.addEventListener('click', () => {
         const st = app.lastState;
         const my = app.room?.yourSeat ?? null;
         if (st && !st.over && my !== null && st.turn !== my) {
           toast('还没轮到你', '');
+          return;
+        }
+        if (st?.over || (st && my !== null && !board.legal.some((m) => m.pieceId === id))) {
+          toast('这枚棋子暂时无合法位置', '');
           return;
         }
         if (app.selectedPiece === id) {
@@ -846,12 +867,15 @@ function renderTray(state, mySeat) {
     const id = btn.dataset.pieceId;
     btn.classList.toggle('is-active', app.selectedPiece === id);
     btn.classList.toggle('is-disabled', hasTurn && !placeable.has(id));
+    btn.setAttribute('aria-pressed', String(app.selectedPiece === id));
   }
 }
 
 function updateTraySelection() {
   for (const btn of el.tray.querySelectorAll('.tray-item')) {
-    btn.classList.toggle('is-active', btn.dataset.pieceId === app.selectedPiece);
+    const active = btn.dataset.pieceId === app.selectedPiece;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
 }
 
@@ -1164,12 +1188,25 @@ el.chatForm.addEventListener('submit', (e) => {
   el.chatInput.value = '';
 });
 
+el.btnResetView.addEventListener('click', () => board.resetView());
 el.btnRotate.addEventListener('click', () => board.rotate(1));
 el.btnFlip.addEventListener('click', () => board.flip());
 el.btnCancel.addEventListener('click', () => board.clearSelection());
 el.btnConfirm.addEventListener('click', () => {
   const r = board.confirm();
   if (!r.ok) toast(r.reason, 'err');
+});
+
+// 鼠标玩家可使用键盘；输入框、聊天、弹窗以及非自己回合不会误触落子。
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.target?.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) ||
+      (e.key === 'Enter' && e.target?.tagName === 'BUTTON') ||
+      !el.screenGame.classList.contains('is-active') || !el.resultModal.hidden || !el.sheet.hidden) return;
+  const key = String(e.key).toLowerCase();
+  const buttons = { r: el.btnRotate, f: el.btnFlip, enter: el.btnConfirm, escape: el.btnCancel, '0': el.btnResetView };
+  const btn = buttons[key];
+  if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
 });
 
 el.chkSnap.addEventListener('change', () => board.setSnapEnabled(el.chkSnap.checked));
@@ -1188,7 +1225,7 @@ el.btnRules.addEventListener('click', () => {
       <p><b>混战</b>：占格多者胜，同格后手排名更高；增减分 +3 / +1 / 0 / −2。</p>
       <p><b>二对二</b>：对角为一队，总数多者胜，同数后手胜；胜方每人 +2、败方每人 −1。</p>
       <p>统治力奖励与全清奖励额外加分。</p>
-      <p style="color:var(--muted);font-size:12.5px">操作：单指拖动棋盘平移，双指缩放；选中棋子后单指拖动影子，松手自动吸附，点「落子」确认。</p>
+      <p style="color:var(--muted);font-size:12.5px">操作：单指拖动棋盘平移，双指缩放；选中棋子后单指拖动影子，松手自动吸附，点「落子」确认。右上角 ⛶ 恢复完整棋盘；电脑可用 R 旋转、F 翻转、Enter 落子、Esc 取消、0 重置。</p>
     `;
   });
 });
